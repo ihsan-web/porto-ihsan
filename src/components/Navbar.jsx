@@ -1,30 +1,39 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Menu, X } from 'lucide-react'
 
 export function Navbar({ items, activeId, onNavigateSection }) {
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [scrollProgress, setScrollProgress] = useState(0)
+  const progressBarRef = useRef(null)
 
   const navItems = items.filter((item) => item.id !== 'contact')
   const contactItem = items.find((item) => item.id === 'contact')
 
   useEffect(() => {
+    let rafId = 0
     const updateProgress = () => {
+      rafId = 0
+      const bar = progressBarRef.current
+      if (!bar) return
       const doc = document.documentElement
       const scrollable = doc.scrollHeight - window.innerHeight
-      if (scrollable <= 0) {
-        setScrollProgress(0)
-        return
+      const ratio =
+        scrollable <= 0 ? 0 : Math.min(1, Math.max(0, window.scrollY / scrollable))
+      bar.style.transform = `scaleX(${ratio.toFixed(4)})`
+    }
+
+    const onScroll = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(updateProgress)
       }
-      setScrollProgress(Math.min(100, Math.max(0, (window.scrollY / scrollable) * 100)))
     }
 
     updateProgress()
-    window.addEventListener('scroll', updateProgress, { passive: true })
-    window.addEventListener('resize', updateProgress, { passive: true })
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll, { passive: true })
     return () => {
-      window.removeEventListener('scroll', updateProgress)
-      window.removeEventListener('resize', updateProgress)
+      if (rafId) window.cancelAnimationFrame(rafId)
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
     }
   }, [activeId])
 
@@ -37,7 +46,7 @@ export function Navbar({ items, activeId, onNavigateSection }) {
   }
 
   return (
-    <header className="sticky top-0 z-50 border-b border-[#171717]/12 bg-[#FAF9F5]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-50 border-b border-[#171717]/12 bg-[#FAF9F5]/98 lg:bg-[#FAF9F5]/95 lg:backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
         {/* Left: compact brand mark + desktop folder-tab nav */}
         <div className="flex items-center gap-1.5 sm:gap-2">
@@ -111,14 +120,15 @@ export function Navbar({ items, activeId, onNavigateSection }) {
         </div>
       </div>
 
-      {/* Live scroll progress bar */}
+      {/* Live scroll progress bar (GPU scaleX, zero React re-renders during scroll) */}
       <div
         aria-hidden="true"
         className="h-[2.5px] w-full bg-[#171717]/6"
       >
         <div
-          className="h-full bg-[#F5C842] transition-[width] duration-100 ease-out"
-          style={{ width: `${scrollProgress}%` }}
+          ref={progressBarRef}
+          className="h-full w-full origin-left bg-[#F5C842] will-change-transform"
+          style={{ transform: 'scaleX(0)' }}
         />
       </div>
 

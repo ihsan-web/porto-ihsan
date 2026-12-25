@@ -72,12 +72,39 @@ export function Hero({
   onOpenExperience,
 }) {
   const runwayRef = useRef(null)
+  const underLayerRef = useRef(null)
+  const watermarkRef = useRef(null)
+  const leftSatRef = useRef(null)
+  const rightSatRef = useRef(null)
+  const collageRef = useRef(null)
+  const topRowRef = useRef(null)
+  const bottomRowRef = useRef(null)
+  const dockRef = useRef(null)
+  const upperSheetRef = useRef(null)
+  const lowerSheetRef = useRef(null)
+  const scissorsRef = useRef(null)
+  const promptBtnRef = useRef(null)
+  const promptTextRef = useRef(null)
+  const upperShadowPathRef = useRef(null)
+  const upperEdgePathRef = useRef(null)
+  const upperDashPathRef = useRef(null)
+  const lowerEdgePathRef = useRef(null)
+
   const [photoError, setPhotoError] = useState(false)
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, active: false })
-  const [progress, setProgress] = useState(0)
-  const [handoffProgress, setHandoffProgress] = useState(0)
+  const [upperCleared, setUpperCleared] = useState(false)
+  const [archiveVisible, setArchiveVisible] = useState(false)
   const [archiveCaptured, setArchiveCaptured] = useState(false)
   const [reducedMotion, setReducedMotion] = useState(false)
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : true,
+  )
+
+  const upperClearedRef = useRef(false)
+  const archiveVisibleRef = useRef(false)
+  const lastPromptBucketRef = useRef('')
   const archiveGateRef = useRef({
     hasPaused: false,
     lockUntil: 0,
@@ -96,11 +123,18 @@ export function Hero({
   const slotIdxRef = useRef(0)
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const syncMotion = () => setReducedMotion(mediaQuery.matches)
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const desktopQuery = window.matchMedia('(min-width: 1024px)')
+    const syncMotion = () => setReducedMotion(motionQuery.matches)
+    const syncDesktop = () => setIsDesktop(desktopQuery.matches)
     syncMotion()
-    mediaQuery.addEventListener('change', syncMotion)
-    return () => mediaQuery.removeEventListener('change', syncMotion)
+    syncDesktop()
+    motionQuery.addEventListener('change', syncMotion)
+    desktopQuery.addEventListener('change', syncDesktop)
+    return () => {
+      motionQuery.removeEventListener('change', syncMotion)
+      desktopQuery.removeEventListener('change', syncDesktop)
+    }
   }, [])
 
   // Gentle typewriter animation for the Hero name
@@ -129,13 +163,15 @@ export function Hero({
     return () => window.clearTimeout(timeoutId)
   }, [data.name, reducedMotion])
 
-  // Chasing one-by-one color animation across "PORTFOLIO ARCHIVE", then all letters light up together
+  // Chasing one-by-one color animation across "PORTFOLIO ARCHIVE" (runs ONLY while visible on screen)
   useEffect(() => {
     const totalLetters = ARCHIVE_LETTER_INDICES.length
     if (reducedMotion) {
       setArchiveStep(totalLetters)
       return
     }
+
+    if (!archiveVisible) return undefined
 
     let timerId = 0
     const isAllLit = archiveStep >= totalLetters
@@ -149,23 +185,26 @@ export function Hero({
           setArchiveStep((step) => step + 1)
         }
       },
-      isAllLit ? 2100 : 145,
+      isAllLit ? 2100 : 160,
     )
 
     return () => window.clearTimeout(timerId)
-  }, [archiveStep, reducedMotion])
+  }, [archiveStep, reducedMotion, archiveVisible])
 
-  // Alternating pop-up micro-info bubbles around the Polaroid photo (with rare secret bubble)
+  // Alternating pop-up micro-info bubbles around the Polaroid (paused once Hero sheet peels away)
   useEffect(() => {
     const regularBubbles = Array.isArray(data.photoBubbles)
       ? data.photoBubbles
       : []
-    if (!regularBubbles.length || reducedMotion) {
-      setActiveBubble(null)
-      return
+    if (
+      !regularBubbles.length ||
+      reducedMotion ||
+      bubblePaused ||
+      upperCleared
+    ) {
+      if (reducedMotion) setActiveBubble(null)
+      return undefined
     }
-
-    if (bubblePaused) return
 
     let showTimer = 0
     let hideTimer = 0
@@ -224,6 +263,7 @@ export function Hero({
     reducedMotion,
     bubblePaused,
     bubbleKick,
+    upperCleared,
   ])
 
   const triggerNextBubbleNow = () => {
@@ -231,17 +271,15 @@ export function Hero({
     setBubbleKick((k) => k + 1)
   }
 
+  // Direct GPU-composited scroll driver (zero React re-renders per scroll frame for 60fps Android scrolling!)
   useEffect(() => {
-    if (reducedMotion) {
-      setProgress(0)
-      setHandoffProgress(0)
-      return
-    }
+    if (reducedMotion) return undefined
 
     let rafId = 0
     let captureResetTimer = 0
     const navOffset = 56
     const ARCHIVE_STOP_RATIO = 0.76
+    const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches
 
     const getMetrics = () => {
       const el = runwayRef.current
@@ -255,6 +293,206 @@ export function Hero({
         sectionTopDoc - navOffset + travel * ARCHIVE_STOP_RATIO,
       )
       return { stageHeight, travel, scrolled, archiveStopY }
+    }
+
+    const applyVisualProgress = (progress, handoffProgress) => {
+      const ripProgress = clamp(progress / 0.38, 0, 1)
+      const peelProgress = clamp((progress - 0.34) / 0.3, 0, 1)
+      const easedPeel = 1 - Math.pow(1 - peelProgress, 2.2)
+
+      const seamGapPx = ripProgress * 18
+      const upperTranslateY = -(seamGapPx * 0.65) - easedPeel * 114
+      const upperRotateDeg = -(ripProgress * 1.1) - easedPeel * 3.8
+      const lowerTranslateY = seamGapPx * 0.75 + easedPeel * 120
+      const lowerRotateDeg = ripProgress * 0.9 + easedPeel * 2.6
+
+      const scissorsPercent = clamp(ripProgress * 100, 2, 98)
+      const showScissors = progress > 0.005 && progress < 0.48
+      const underLayerOpacity = clamp(
+        ripProgress * 1.15 + easedPeel * 0.25,
+        0,
+        1,
+      )
+
+      const collageReveal = clamp((progress - 0.08) / 0.54, 0, 1)
+      const easedCollage = 1 - Math.pow(1 - collageReveal, 2.4)
+      const easedHandoff = 1 - Math.pow(1 - handoffProgress, 1.7)
+      const archivePresence = easedCollage * (1 - easedHandoff * 0.9)
+      const rowShift = (easedCollage - 0.5) * 16 + easedHandoff * 34
+      const leftSatelliteX = (1 - easedCollage) * 64 + easedHandoff * 96
+      const rightSatelliteX = (1 - easedCollage) * -64 - easedHandoff * 96
+      const leftSatelliteY = (1 - easedCollage) * 24 + easedHandoff * 46
+      const rightSatelliteY = (1 - easedCollage) * -20 + easedHandoff * 42
+      const collageTranslateY = (1 - easedCollage) * 40 + easedHandoff * 64
+      const collageScale =
+        (0.87 + easedCollage * 0.13) * (1 - easedHandoff * 0.16)
+      const collageRotate = -2.4 + easedCollage * 1.1 + easedHandoff * 3.4
+
+      if (underLayerRef.current) {
+        underLayerRef.current.style.opacity = underLayerOpacity.toFixed(3)
+        underLayerRef.current.style.visibility =
+          underLayerOpacity > 0.005 ? 'visible' : 'hidden'
+      }
+
+      if (watermarkRef.current) {
+        watermarkRef.current.style.opacity = clamp(
+          archivePresence * 0.95,
+          0,
+          0.95,
+        ).toFixed(3)
+        watermarkRef.current.style.transform = `translate3d(0, ${(
+          (1 - easedCollage) * 16 +
+          easedHandoff * 28
+        ).toFixed(2)}px, 0) scale(${(1 - easedHandoff * 0.06).toFixed(4)})`
+      }
+
+      if (leftSatRef.current) {
+        leftSatRef.current.style.transform = `translate3d(${leftSatelliteX.toFixed(
+          2,
+        )}px, ${leftSatelliteY.toFixed(2)}px, 0) rotate(${(
+          -3.5 -
+          easedHandoff * 3
+        ).toFixed(2)}deg) scale(${(1 - easedHandoff * 0.08).toFixed(4)})`
+        leftSatRef.current.style.opacity = clamp(
+          (archivePresence - 0.12) * 1.4,
+          0,
+          1,
+        ).toFixed(3)
+      }
+
+      if (rightSatRef.current) {
+        rightSatRef.current.style.transform = `translate3d(${rightSatelliteX.toFixed(
+          2,
+        )}px, ${rightSatelliteY.toFixed(2)}px, 0) rotate(${(
+          3.2 +
+          easedHandoff * 3
+        ).toFixed(2)}deg) scale(${(1 - easedHandoff * 0.08).toFixed(4)})`
+        rightSatRef.current.style.opacity = clamp(
+          (archivePresence - 0.12) * 1.4,
+          0,
+          1,
+        ).toFixed(3)
+      }
+
+      if (collageRef.current) {
+        collageRef.current.style.transform = `translate3d(0, ${collageTranslateY.toFixed(
+          2,
+        )}px, 0) scale(${collageScale.toFixed(4)}) rotate(${collageRotate.toFixed(
+          2,
+        )}deg)`
+        collageRef.current.style.opacity = clamp(
+          archivePresence * 1.35,
+          0,
+          1,
+        ).toFixed(3)
+      }
+
+      if (topRowRef.current) {
+        topRowRef.current.style.transform = `translate3d(${(-rowShift).toFixed(
+          2,
+        )}px, 0, 0)`
+      }
+
+      if (bottomRowRef.current) {
+        bottomRowRef.current.style.transform = `translate3d(${rowShift.toFixed(
+          2,
+        )}px, 0, 0)`
+      }
+
+      if (dockRef.current) {
+        dockRef.current.style.transform = `translate3d(0, ${(
+          (1 - easedCollage) * 18 +
+          easedHandoff * 26
+        ).toFixed(2)}px, 0) scale(${(1 - easedHandoff * 0.06).toFixed(4)})`
+        dockRef.current.style.opacity = clamp(
+          (archivePresence - 0.08) * 1.4,
+          0,
+          1,
+        ).toFixed(3)
+      }
+
+      if (upperSheetRef.current) {
+        upperSheetRef.current.style.transform = `translate3d(0, ${upperTranslateY.toFixed(
+          2,
+        )}%, 0) rotate(${upperRotateDeg.toFixed(2)}deg)`
+        upperSheetRef.current.style.visibility =
+          peelProgress >= 0.99 ? 'hidden' : 'visible'
+      }
+
+      if (lowerSheetRef.current) {
+        lowerSheetRef.current.style.transform = `translate3d(0, ${lowerTranslateY.toFixed(
+          2,
+        )}%, 0) rotate(${lowerRotateDeg.toFixed(2)}deg)`
+        lowerSheetRef.current.style.visibility =
+          peelProgress >= 0.99 ? 'hidden' : 'visible'
+      }
+
+      if (upperShadowPathRef.current) {
+        upperShadowPathRef.current.setAttribute(
+          'stroke-opacity',
+          (progress > 0.01 ? 0.14 + ripProgress * 0.12 : 0).toFixed(3),
+        )
+      }
+
+      if (upperEdgePathRef.current) {
+        upperEdgePathRef.current.setAttribute(
+          'stroke-width',
+          progress > 0.01 ? '3.5' : '0',
+        )
+      }
+
+      if (upperDashPathRef.current) {
+        upperDashPathRef.current.setAttribute(
+          'stroke-opacity',
+          clamp(0.28 - ripProgress * 0.25, 0, 0.28).toFixed(3),
+        )
+      }
+
+      if (lowerEdgePathRef.current) {
+        lowerEdgePathRef.current.setAttribute(
+          'stroke-width',
+          progress > 0.01 ? '3' : '0',
+        )
+      }
+
+      if (scissorsRef.current) {
+        scissorsRef.current.style.opacity = showScissors ? '1' : '0'
+        scissorsRef.current.style.left = `${scissorsPercent.toFixed(2)}%`
+      }
+
+      if (promptBtnRef.current) {
+        promptBtnRef.current.style.opacity = clamp(
+          1 - peelProgress * 2.2,
+          0,
+          1,
+        ).toFixed(3)
+      }
+
+      if (promptTextRef.current) {
+        const nextText =
+          progress < 0.04
+            ? 'Scroll down to tear open'
+            : progress < 0.5
+              ? `Tearing... ${Math.round(ripProgress * 100)}%`
+              : 'Opening portfolio'
+        if (lastPromptBucketRef.current !== nextText) {
+          lastPromptBucketRef.current = nextText
+          promptTextRef.current.textContent = nextText
+        }
+      }
+
+      // Only flip React state on threshold crossings (at most 1-2 times per scroll)
+      const nextUpperCleared = peelProgress > 0.62
+      if (upperClearedRef.current !== nextUpperCleared) {
+        upperClearedRef.current = nextUpperCleared
+        setUpperCleared(nextUpperCleared)
+      }
+
+      const nextArchiveVisible = progress > 0.12 && handoffProgress < 0.94
+      if (archiveVisibleRef.current !== nextArchiveVisible) {
+        archiveVisibleRef.current = nextArchiveVisible
+        setArchiveVisible(nextArchiveVisible)
+      }
     }
 
     const triggerArchiveStop = (stopY, smooth = true) => {
@@ -288,30 +526,26 @@ export function Hero({
         gate.lockUntil = 0
       }
 
-      // Catch fast scroll flings / scrollbar jumps / PageDown that try to skip past PORTFOLIO ARCHIVE
+      // On desktop (fine pointer), catch fast scrollbar jumps / PageDown trying to skip past PORTFOLIO ARCHIVE.
+      // On mobile touch (coarse pointer), let native compositor fling stay silky-smooth without mid-fling scrollTo hijacks.
       if (
+        !isCoarsePointer &&
         !gate.hasPaused &&
         now > gate.bypassUntil &&
         gate.lastScrollY < archiveStopY - 24 &&
         y > archiveStopY + 24
       ) {
         triggerArchiveStop(archiveStopY, false)
-        setProgress(ARCHIVE_STOP_RATIO)
-        setHandoffProgress(0)
+        applyVisualProgress(ARCHIVE_STOP_RATIO, 0)
         return
       }
 
       gate.lastScrollY = y
 
       const next = clamp(scrolled / travel, 0, 1)
-      // Tracks exit/re-entry transition between PORTFOLIO ARCHIVE and About (works both scrolling down AND scrolling back up!)
       const unstickDistance = Math.max(0, scrolled - travel)
       const nextHandoff = clamp(unstickDistance / (stageHeight * 0.85), 0, 1)
-
-      setProgress((prev) => (Math.abs(prev - next) > 0.001 ? next : prev))
-      setHandoffProgress((prev) =>
-        Math.abs(prev - nextHandoff) > 0.001 ? nextHandoff : prev,
-      )
+      applyVisualProgress(next, nextHandoff)
     }
 
     const onWheel = (event) => {
@@ -365,20 +599,25 @@ export function Hero({
     archiveGateRef.current.lastScrollY = window.scrollY
     updateProgress()
     window.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('wheel', onWheel, { passive: false })
+    if (!isCoarsePointer) {
+      window.addEventListener('wheel', onWheel, { passive: false })
+    }
     window.addEventListener('resize', onScroll, { passive: true })
     window.addEventListener('portfolio:bypass-detent', onBypassDetent)
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId)
       window.clearTimeout(captureResetTimer)
       window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('wheel', onWheel)
+      if (!isCoarsePointer) {
+        window.removeEventListener('wheel', onWheel)
+      }
       window.removeEventListener('resize', onScroll)
       window.removeEventListener('portfolio:bypass-detent', onBypassDetent)
     }
-  }, [reducedMotion])
+  }, [reducedMotion, isDesktop])
 
   const handlePointerMove = (event) => {
+    if (event.pointerType === 'touch') return
     const rect = event.currentTarget.getBoundingClientRect()
     const px = (event.clientX - rect.left) / rect.width - 0.5
     const py = (event.clientY - rect.top) / rect.height - 0.5
@@ -427,40 +666,6 @@ export function Hero({
   const projExpo = projects.find((p) => p.id === 'career-compass-expo-2025')
   const projTraining = projects.find((p) => p.id === 'training-camp-2025')
   const expPusatKarir = experiences.find((e) => e.id === 'pusat-karir')
-
-  // Stage 1 (0 -> 0.38): Scissors glide left-to-right & jagged paper rips open
-  const ripProgress = clamp(progress / 0.38, 0, 1)
-  // Stage 2 (0.34 -> 0.64): Upper torn sheet peels upward while lower scrap drops away
-  // Stage 3 (0.64 -> 1.00): Generous dwell plateau where PORTFOLIO ARCHIVE stays locked in full view
-  const peelProgress = clamp((progress - 0.34) / 0.3, 0, 1)
-  const easedPeel = 1 - Math.pow(1 - peelProgress, 2.2)
-
-  // Dynamic physical transforms for upper torn Hero page & lower torn scrap
-  const seamGapPx = ripProgress * 18
-  const upperTranslateY = -(seamGapPx * 0.65) - easedPeel * 114
-  const upperRotateDeg = -(ripProgress * 1.1) - easedPeel * 3.8
-  const lowerTranslateY = seamGapPx * 0.75 + easedPeel * 120
-  const lowerRotateDeg = ripProgress * 0.9 + easedPeel * 2.6
-
-  const scissorsPercent = clamp(ripProgress * 100, 2, 98)
-  const showScissors = progress > 0.005 && progress < 0.48
-  const underLayerOpacity = clamp(ripProgress * 1.15 + easedPeel * 0.25, 0, 1)
-
-  // Dynamic collage wall motion: blooms fully by progress=0.62, holds cleanly until 1.0, then animates symmetrically with handoffProgress!
-  const collageReveal = clamp((progress - 0.08) / 0.54, 0, 1)
-  const easedCollage = 1 - Math.pow(1 - collageReveal, 2.4)
-  const easedHandoff = 1 - Math.pow(1 - handoffProgress, 1.7)
-  // Combined presence (1 when centered, smoothly animates down toward 0 both above AND below)
-  const archivePresence = easedCollage * (1 - easedHandoff * 0.9)
-  const rowShift = (easedCollage - 0.5) * 16 + easedHandoff * 34
-  const leftSatelliteX = (1 - easedCollage) * 64 + easedHandoff * 96
-  const rightSatelliteX = (1 - easedCollage) * -64 - easedHandoff * 96
-  const leftSatelliteY = (1 - easedCollage) * 24 + easedHandoff * 46
-  const rightSatelliteY = (1 - easedCollage) * -20 + easedHandoff * 42
-  const collageTranslateY = (1 - easedCollage) * 40 + easedHandoff * 64
-  const collageScale = (0.87 + easedCollage * 0.13) * (1 - easedHandoff * 0.16)
-  const collageRotate = -2.4 + easedCollage * 1.1 + easedHandoff * 3.4
-  const upperCleared = peelProgress > 0.62
 
   const heroBody = (
     <div className="mx-auto w-full max-w-5xl px-4 sm:px-6">
@@ -572,6 +777,7 @@ export function Hero({
                   <img
                     src={data.photo.src}
                     alt={data.photo.alt}
+                    decoding="async"
                     onError={() => setPhotoError(true)}
                     className="h-full w-full object-cover object-[50%_42%]"
                   />
@@ -596,7 +802,7 @@ export function Hero({
             </div>
 
             {/* Alternating Micro Info Pop-Up Bubble around the Polaroid */}
-            {activeBubble && (
+            {activeBubble && !upperCleared && (
               <button
                 key={activeBubble.key}
                 type="button"
@@ -651,33 +857,39 @@ export function Hero({
       className="relative h-[245vh] sm:h-[255vh]"
     >
       {/* Sticky full-viewport paper-tear stage */}
-      <div className="sticky top-14 h-[calc(100svh-3.5rem)] w-full overflow-hidden">
+      <div
+        className="sticky top-14 h-[calc(100svh-3.5rem)] w-full overflow-hidden"
+        style={{ contain: 'layout style paint' }}
+      >
         {/* UNDERLYING NOTEBOOK SHOWCASE COLLAGE (keeps main warm ruled paper background!) */}
         <div
-          className={`absolute inset-0 flex flex-col items-center justify-center overflow-hidden bg-[#FAF9F5] px-3 py-3 sm:px-6 sm:py-4 ${
+          ref={underLayerRef}
+          className={`absolute inset-0 flex flex-col items-center justify-center overflow-hidden bg-[#FAF9F5] px-3 py-3 sm:px-6 sm:py-4 will-change-[opacity] ${
             upperCleared ? 'z-30' : 'z-0'
           }`}
           style={{
             backgroundImage:
               'linear-gradient(to bottom, rgba(23, 23, 23, 0.055) 1px, transparent 1px)',
             backgroundSize: '100% 30px',
-            opacity: underLayerOpacity,
+            opacity: 0,
+            visibility: 'hidden',
           }}
         >
           {/* Giant editorial watermark with chasing letter-by-letter color lights -> full color finale */}
           <div
+            ref={watermarkRef}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-2 flex flex-col items-center select-none text-center sm:top-3"
-            style={{
-              opacity: clamp(archivePresence * 0.95, 0, 0.95),
-              transform: `translateY(${(1 - easedCollage) * 16 + easedHandoff * 28}px) scale(${1 - easedHandoff * 0.06})`,
-            }}
+            className="pointer-events-none absolute inset-x-0 top-2 flex flex-col items-center select-none text-center sm:top-3 will-change-transform"
+            style={{ opacity: 0 }}
           >
             <p className="font-display text-6xl font-black uppercase leading-[0.84] tracking-tight sm:text-8xl md:text-[7.5rem]">
               {Array.from(ARCHIVE_TEXT).map((char, charIdx) => {
                 if (char === ' ') {
                   return (
-                    <span key={`space-${charIdx}`} className="inline-block w-[0.22em]">
+                    <span
+                      key={`space-${charIdx}`}
+                      className="inline-block w-[0.22em]"
+                    >
                       {' '}
                     </span>
                   )
@@ -699,13 +911,10 @@ export function Hero({
                       color: isLit ? letterColor : 'rgba(23, 23, 23, 0.085)',
                       opacity: isAllLit ? 0.55 : isCurrentLit ? 0.85 : 1,
                       transform: isCurrentLit
-                        ? 'translateY(-4px) scale(1.06)'
-                        : 'translateY(0) scale(1)',
-                      textShadow: isCurrentLit
-                        ? `0 6px 20px ${letterColor}45`
-                        : 'none',
+                        ? 'translate3d(0, -4px, 0) scale(1.06)'
+                        : 'translate3d(0, 0, 0) scale(1)',
                     }}
-                    className="inline-block transition-all duration-200"
+                    className="inline-block transition-[color,opacity,transform] duration-200"
                   >
                     {char}
                   </span>
@@ -714,98 +923,98 @@ export function Hero({
             </p>
           </div>
 
-          {/* Center Showcase Assembly: Left Satellites + Rich Angled Bento Wall + Right Satellites */}
+          {/* Center Showcase Assembly: Left Satellites (desktop only) + Rich Angled Bento Wall + Right Satellites (desktop only) */}
           <div className="relative z-10 flex w-full max-w-[1220px] items-center justify-center">
-            {/* LEFT FLOATING SATELLITE CARDS (3 stacked tilted cards on desktop) */}
-            <div
-              className="mr-3 hidden w-44 shrink-0 flex-col gap-2.5 lg:flex"
-              style={{
-                transform: `translate3d(${leftSatelliteX}px, ${leftSatelliteY}px, 0) rotate(${-3.5 - easedHandoff * 3}deg) scale(${1 - easedHandoff * 0.08})`,
-                opacity: clamp((archivePresence - 0.12) * 1.4, 0, 1),
-              }}
-            >
-              {/* Satellite 1: GrowthSkill Tracker */}
-              <button
-                type="button"
-                onClick={() => onOpenExperience?.('growthskill')}
-                className="group cursor-pointer overflow-hidden rounded-lg border border-[#171717]/20 bg-white p-2 text-left shadow-[0_10px_24px_rgba(23,23,23,0.1)] transition-transform duration-200 hover:-translate-y-1 hover:rotate-0 hover:border-[#171717]"
+            {/* LEFT FLOATING SATELLITE CARDS (mounted only on desktop >= 1024px so mobile doesn't decode hidden images) */}
+            {isDesktop && (
+              <div
+                ref={leftSatRef}
+                className="mr-3 flex w-44 shrink-0 flex-col gap-2.5 will-change-transform"
+                style={{ opacity: 0 }}
               >
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="rounded-[2px] bg-[#F5C842] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#171717]">
-                    Tracker
-                  </span>
-                  <ArrowUpRight className="h-3 w-3 text-[#525252] group-hover:text-[#171717]" />
-                </div>
-                <div className="h-20 w-full overflow-hidden rounded-[4px] border border-[#171717]/10 bg-[#F5F3EC]">
-                  <img
-                    src="/images/growthskill-timeline-tracker.png"
-                    alt="GrowthSkill task tracker"
-                    className="h-full w-full object-cover object-left-top"
-                  />
-                </div>
-                <p className="mt-1.5 font-mono text-[10px] font-semibold text-[#171717]">
-                  GrowthSkill · Dec 2026
-                </p>
-              </button>
-
-              {/* Satellite 2: Education */}
-              {education && (
+                {/* Satellite 1: GrowthSkill Tracker */}
                 <button
                   type="button"
-                  onClick={() => onNavigateSection?.('education')}
-                  className="group cursor-pointer rounded-lg border border-[#171717]/20 bg-[#D6F0DF] p-2.5 text-left shadow-[0_10px_24px_rgba(23,23,23,0.08)] transition-transform duration-200 hover:-translate-y-1 hover:border-[#171717]"
+                  onClick={() => onOpenExperience?.('growthskill')}
+                  className="group cursor-pointer overflow-hidden rounded-lg border border-[#171717]/20 bg-white p-2 text-left shadow-[0_10px_24px_rgba(23,23,23,0.1)] transition-transform duration-200 hover:-translate-y-1 hover:rotate-0 hover:border-[#171717]"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="rounded-[2px] bg-[#14532D] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white">
-                      {education.gpa}
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="rounded-[2px] bg-[#F5C842] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#171717]">
+                      Tracker
                     </span>
-                    <ArrowUpRight className="h-3 w-3 text-[#14532D]" />
+                    <ArrowUpRight className="h-3 w-3 text-[#525252] group-hover:text-[#171717]" />
                   </div>
-                  <p className="mt-1.5 font-display text-lg font-black uppercase leading-tight text-[#171717]">
-                    {education.institution}
-                  </p>
-                  <p className="mt-0.5 font-mono text-[9px] text-[#14532D]">
-                    {education.degree}
-                  </p>
-                </button>
-              )}
-
-              {/* Satellite 3: About Note */}
-              {about && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateSection?.('about')}
-                  className="group cursor-pointer rounded-lg border border-[#171717]/18 bg-[#FCECC2] p-2.5 text-left shadow-[0_8px_20px_rgba(23,23,23,0.08)] transition-transform duration-200 hover:-translate-y-1 hover:border-[#171717]"
-                >
-                  <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#78490A]">
-                    About Me
-                  </span>
-                  <p className="mt-1 line-clamp-3 text-[11px] leading-snug text-[#171717]">
-                    {about.body}
+                  <div className="h-20 w-full overflow-hidden rounded-[4px] border border-[#171717]/10 bg-[#F5F3EC]">
+                    <img
+                      src="/images/growthskill-timeline-tracker.png"
+                      alt="GrowthSkill task tracker"
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover object-left-top"
+                    />
+                  </div>
+                  <p className="mt-1.5 font-mono text-[10px] font-semibold text-[#171717]">
+                    GrowthSkill · Dec 2026
                   </p>
                 </button>
-              )}
-            </div>
 
-            {/* CENTER TILTED SHOWCASE COLLAGE (Rich Multi-Card Bento on Crisp Paper Frame) */}
+                {/* Satellite 2: Education */}
+                {education && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateSection?.('education')}
+                    className="group cursor-pointer rounded-lg border border-[#171717]/20 bg-[#D6F0DF] p-2.5 text-left shadow-[0_10px_24px_rgba(23,23,23,0.08)] transition-transform duration-200 hover:-translate-y-1 hover:border-[#171717]"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="rounded-[2px] bg-[#14532D] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white">
+                        {education.gpa}
+                      </span>
+                      <ArrowUpRight className="h-3 w-3 text-[#14532D]" />
+                    </div>
+                    <p className="mt-1.5 font-display text-lg font-black uppercase leading-tight text-[#171717]">
+                      {education.institution}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[9px] text-[#14532D]">
+                      {education.degree}
+                    </p>
+                  </button>
+                )}
+
+                {/* Satellite 3: About Note */}
+                {about && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateSection?.('about')}
+                    className="group cursor-pointer rounded-lg border border-[#171717]/18 bg-[#FCECC2] p-2.5 text-left shadow-[0_8px_20px_rgba(23,23,23,0.08)] transition-transform duration-200 hover:-translate-y-1 hover:border-[#171717]"
+                  >
+                    <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#78490A]">
+                      About Me
+                    </span>
+                    <p className="mt-1 line-clamp-3 text-[11px] leading-snug text-[#171717]">
+                      {about.body}
+                    </p>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* CENTER TILTED SHOWCASE COLLAGE (no backdrop-blur on moving layer for 60fps Android GPU compositing) */}
             <div
-              className="relative w-full max-w-[800px] overflow-hidden rounded-2xl border-2 border-[#171717]/15 bg-white/85 p-2.5 shadow-[0_20px_56px_rgba(23,23,23,0.12)] backdrop-blur-xs sm:p-3.5"
-              style={{
-                transform: `translateY(${collageTranslateY}px) scale(${collageScale}) rotate(${collageRotate}deg)`,
-                opacity: clamp(archivePresence * 1.35, 0, 1),
-              }}
+              ref={collageRef}
+              className="relative w-full max-w-[800px] overflow-hidden rounded-2xl border-2 border-[#171717]/15 bg-white/95 p-2.5 shadow-[0_16px_40px_rgba(23,23,23,0.11)] sm:p-3.5 will-change-transform"
+              style={{ opacity: 0 }}
             >
               {/* TOP ROW (drifts slightly left on scroll) */}
               <div
-                className="grid grid-cols-12 gap-2 sm:gap-3"
-                style={{ transform: `translateX(${-rowShift}px)` }}
+                ref={topRowRef}
+                className="grid grid-cols-12 gap-2 sm:gap-3 will-change-transform"
               >
                 {/* Tile 1: Pusat Karir Team Photo + Impact */}
                 {expPusatKarir && (
                   <button
                     type="button"
                     onClick={() => onOpenExperience?.(expPusatKarir.id)}
-                    className="group relative col-span-5 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#171717]/18 bg-[#FCECC2] p-2.5 text-left shadow-xs transition-all duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-4 sm:p-3"
+                    className="group relative col-span-5 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#171717]/18 bg-[#FCECC2] p-2.5 text-left shadow-xs transition-transform duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-4 sm:p-3"
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="rounded-[2px] bg-[#2956CC] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white">
@@ -817,6 +1026,8 @@ export function Hero({
                       <img
                         src="/images/pusat-karir-team.jpg"
                         alt="Pusat Karir UIN Jakarta team"
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                       />
                     </div>
@@ -836,7 +1047,7 @@ export function Hero({
                   <button
                     type="button"
                     onClick={() => onOpenProject?.(projBootcamp.id)}
-                    className="group relative col-span-7 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#171717]/20 bg-[#FAF9F5] p-2.5 text-left shadow-xs transition-all duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-5 sm:p-3"
+                    className="group relative col-span-7 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#171717]/20 bg-[#FAF9F5] p-2.5 text-left shadow-xs transition-transform duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-5 sm:p-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="rounded-[2px] bg-[#171717] px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-[#F5C842]">
@@ -862,6 +1073,8 @@ export function Hero({
                         <img
                           src="/images/growthskill-excel-bootcamp.jpg"
                           alt="Microsoft Excel Bootcamp poster"
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                         />
                       </div>
@@ -874,7 +1087,7 @@ export function Hero({
                   <button
                     type="button"
                     onClick={() => onOpenProject?.(projTraining.id)}
-                    className="group relative hidden cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#C82E6B] bg-[#C82E6B] p-3 text-left text-white shadow-xs transition-all duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-3 sm:flex"
+                    className="group relative hidden cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#C82E6B] bg-[#C82E6B] p-3 text-left text-white shadow-xs transition-transform duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-3 sm:flex"
                   >
                     <div className="flex items-center justify-between">
                       <span className="rounded-[2px] bg-white/20 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase">
@@ -899,15 +1112,15 @@ export function Hero({
 
               {/* BOTTOM ROW (drifts slightly right on scroll for dynamic counter-motion) */}
               <div
-                className="mt-2 grid grid-cols-12 gap-2 sm:mt-3 sm:gap-3"
-                style={{ transform: `translateX(${rowShift}px)` }}
+                ref={bottomRowRef}
+                className="mt-2 grid grid-cols-12 gap-2 sm:mt-3 sm:gap-3 will-change-transform"
               >
                 {/* Tile 4: Career Compass Expo 2025 */}
                 {projExpo && (
                   <button
                     type="button"
                     onClick={() => onOpenProject?.(projExpo.id)}
-                    className="group col-span-6 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#171717]/15 bg-[#F5C842] p-2.5 text-left text-[#171717] shadow-xs transition-all duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-4 sm:p-3"
+                    className="group col-span-6 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#171717]/15 bg-[#F5C842] p-2.5 text-left text-[#171717] shadow-xs transition-transform duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-4 sm:p-3"
                   >
                     <div className="flex items-center justify-between">
                       <span className="rounded-[2px] bg-[#171717] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#FAF9F5]">
@@ -931,7 +1144,7 @@ export function Hero({
                   <button
                     type="button"
                     onClick={() => onOpenProject?.(projEnterprise.id)}
-                    className="group relative col-span-6 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#1E824C] bg-[#1E824C] p-2.5 text-left text-white shadow-xs transition-all duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-5 sm:p-3"
+                    className="group relative col-span-6 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#1E824C] bg-[#1E824C] p-2.5 text-left text-white shadow-xs transition-transform duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-5 sm:p-3"
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="rounded-[2px] bg-white/20 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white">
@@ -952,6 +1165,8 @@ export function Hero({
                         <img
                           src="/images/ies-jira-kanban.jpg"
                           alt="Integrated Enterprise System Jira Kanban"
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover"
                         />
                       </div>
@@ -963,7 +1178,7 @@ export function Hero({
                 <button
                   type="button"
                   onClick={() => onNavigateSection?.('skills')}
-                  className="group col-span-12 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#2956CC] bg-[#2956CC] p-2.5 text-left text-white shadow-xs transition-all duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-3 sm:p-3"
+                  className="group col-span-12 flex cursor-pointer flex-col justify-between overflow-hidden rounded-xl border border-[#2956CC] bg-[#2956CC] p-2.5 text-left text-white shadow-xs transition-transform duration-200 hover:z-20 hover:scale-[1.03] sm:col-span-3 sm:p-3"
                 >
                   <div className="flex items-center justify-between">
                     <span className="rounded-[2px] bg-[#F5C842] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#171717]">
@@ -991,86 +1206,87 @@ export function Hero({
               </div>
             </div>
 
-            {/* RIGHT FLOATING SATELLITE CARDS (3 stacked tilted cards on desktop) */}
-            <div
-              className="ml-3 hidden w-44 shrink-0 flex-col gap-2.5 lg:flex"
-              style={{
-                transform: `translate3d(${rightSatelliteX}px, ${rightSatelliteY}px, 0) rotate(${3.2 + easedHandoff * 3}deg) scale(${1 - easedHandoff * 0.08})`,
-                opacity: clamp((archivePresence - 0.12) * 1.4, 0, 1),
-              }}
-            >
-              {/* Satellite 4: Timeline Calendar Preview */}
-              <button
-                type="button"
-                onClick={() => onOpenExperience?.('pusat-karir')}
-                className="group cursor-pointer overflow-hidden rounded-lg border border-[#171717]/20 bg-white p-2 text-left shadow-[0_10px_24px_rgba(23,23,23,0.1)] transition-transform duration-200 hover:-translate-y-1 hover:border-[#171717]"
+            {/* RIGHT FLOATING SATELLITE CARDS (mounted only on desktop >= 1024px) */}
+            {isDesktop && (
+              <div
+                ref={rightSatRef}
+                className="ml-3 flex w-44 shrink-0 flex-col gap-2.5 will-change-transform"
+                style={{ opacity: 0 }}
               >
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="rounded-[2px] bg-[#2956CC] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white">
-                    Timeline
-                  </span>
-                  <ArrowUpRight className="h-3 w-3 text-[#525252]" />
-                </div>
-                <div className="h-20 w-full overflow-hidden rounded-[4px] border border-[#171717]/10 bg-white">
-                  <img
-                    src="/images/pusat-karir-timeline.png"
-                    alt="Program timeline"
-                    className="h-full w-full object-cover object-top"
-                  />
-                </div>
-                <p className="mt-1.5 font-mono text-[10px] font-semibold text-[#171717]">
-                  7 Programs Monitored
-                </p>
-              </button>
-
-              {/* Satellite 5: Organization (HIMSI) */}
-              {organization && (
+                {/* Satellite 4: Timeline Calendar Preview */}
                 <button
                   type="button"
-                  onClick={() => onNavigateSection?.('organization')}
-                  className="group cursor-pointer rounded-lg border border-[#171717]/20 bg-[#DCE8FC] p-2.5 text-left shadow-[0_10px_24px_rgba(23,23,23,0.08)] transition-transform duration-200 hover:-translate-y-1 hover:border-[#171717]"
+                  onClick={() => onOpenExperience?.('pusat-karir')}
+                  className="group cursor-pointer overflow-hidden rounded-lg border border-[#171717]/20 bg-white p-2 text-left shadow-[0_10px_24px_rgba(23,23,23,0.1)] transition-transform duration-200 hover:-translate-y-1 hover:border-[#171717]"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="mb-1.5 flex items-center justify-between">
                     <span className="rounded-[2px] bg-[#2956CC] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white">
-                      {organization.shortOrganization || organization.organization}
+                      Timeline
                     </span>
-                    <ArrowUpRight className="h-3 w-3 text-[#1E3A8A]" />
+                    <ArrowUpRight className="h-3 w-3 text-[#525252]" />
                   </div>
-                  <p className="mt-1.5 font-display text-lg font-black uppercase leading-tight text-[#171717]">
-                    {organization.role}
-                  </p>
-                  <p className="mt-0.5 font-mono text-[9px] text-[#1E3A8A]">
-                    {organization.period}
+                  <div className="h-20 w-full overflow-hidden rounded-[4px] border border-[#171717]/10 bg-white">
+                    <img
+                      src="/images/pusat-karir-timeline.png"
+                      alt="Program timeline"
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover object-top"
+                    />
+                  </div>
+                  <p className="mt-1.5 font-mono text-[10px] font-semibold text-[#171717]">
+                    7 Programs Monitored
                   </p>
                 </button>
-              )}
 
-              {/* Satellite 6: Explore All Projects */}
-              <button
-                type="button"
-                onClick={() => onNavigateSection?.('projects')}
-                className="group cursor-pointer rounded-lg border border-[#171717] bg-[#171717] p-2.5 text-left text-[#FAF9F5] shadow-[3px_3px_0_#F5C842] transition-transform duration-200 hover:-translate-y-1"
-              >
-                <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#F5C842]">
-                  Full Archive
-                </span>
-                <div className="mt-1 flex items-end justify-between">
-                  <p className="font-display text-2xl font-black uppercase leading-none">
-                    {projects.length} Projects
-                  </p>
-                  <ArrowUpRight className="h-4 w-4 text-[#F5C842]" />
-                </div>
-              </button>
-            </div>
+                {/* Satellite 5: Organization (HIMSI) */}
+                {organization && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateSection?.('organization')}
+                    className="group cursor-pointer rounded-lg border border-[#171717]/20 bg-[#DCE8FC] p-2.5 text-left shadow-[0_10px_24px_rgba(23,23,23,0.08)] transition-transform duration-200 hover:-translate-y-1 hover:border-[#171717]"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="rounded-[2px] bg-[#2956CC] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white">
+                        {organization.shortOrganization ||
+                          organization.organization}
+                      </span>
+                      <ArrowUpRight className="h-3 w-3 text-[#1E3A8A]" />
+                    </div>
+                    <p className="mt-1.5 font-display text-lg font-black uppercase leading-tight text-[#171717]">
+                      {organization.role}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[9px] text-[#1E3A8A]">
+                      {organization.period}
+                    </p>
+                  </button>
+                )}
+
+                {/* Satellite 6: Explore All Projects */}
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection?.('projects')}
+                  className="group cursor-pointer rounded-lg border border-[#171717] bg-[#171717] p-2.5 text-left text-[#FAF9F5] shadow-[3px_3px_0_#F5C842] transition-transform duration-200 hover:-translate-y-1"
+                >
+                  <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#F5C842]">
+                    Full Archive
+                  </span>
+                  <div className="mt-1 flex items-end justify-between">
+                    <p className="font-display text-2xl font-black uppercase leading-none">
+                      {projects.length} Projects
+                    </p>
+                    <ArrowUpRight className="h-4 w-4 text-[#F5C842]" />
+                  </div>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Bottom Navigation Dock + Clear "Keep Scrolling" Cue */}
           <div
-            className="relative z-20 mt-3 flex flex-col items-center gap-2 sm:mt-4"
-            style={{
-              transform: `translateY(${(1 - easedCollage) * 18 + easedHandoff * 26}px) scale(${1 - easedHandoff * 0.06})`,
-              opacity: clamp((archivePresence - 0.08) * 1.4, 0, 1),
-            }}
+            ref={dockRef}
+            className="relative z-20 mt-3 flex flex-col items-center gap-2 sm:mt-4 will-change-transform"
+            style={{ opacity: 0 }}
           >
             {sections.length > 0 && (
               <div className="flex max-w-full flex-wrap items-center justify-center gap-1 rounded-full border border-[#171717]/20 bg-white/95 px-2.5 py-1 shadow-[0_6px_20px_rgba(23,23,23,0.08)] sm:gap-1.5 sm:px-3.5">
@@ -1079,7 +1295,7 @@ export function Hero({
                     key={sec.id}
                     type="button"
                     onClick={() => onNavigateSection?.(sec.id)}
-                    className="cursor-pointer rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#262626] transition-all hover:bg-[#F5C842] hover:text-[#171717] sm:px-2.5 sm:py-1 sm:text-[11px]"
+                    className="cursor-pointer rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#262626] transition-colors hover:bg-[#F5C842] hover:text-[#171717] sm:px-2.5 sm:py-1 sm:text-[11px]"
                   >
                     {sec.label}
                   </button>
@@ -1090,7 +1306,7 @@ export function Hero({
             <button
               type="button"
               onClick={handleContinueToAbout}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#171717]/25 bg-[#F5C842] px-3.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#171717] shadow-xs transition-all hover:-translate-y-0.5 sm:text-[11px] ${
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#171717]/25 bg-[#F5C842] px-3.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#171717] shadow-xs transition-transform hover:-translate-y-0.5 sm:text-[11px] ${
                 archiveCaptured ? 'scale-105 ring-2 ring-[#171717]/25' : ''
               }`}
             >
@@ -1103,19 +1319,16 @@ export function Hero({
           </div>
         </div>
 
-        {/* UPPER TORN SHEET: Main Hero Cover (Ihsan Ramadhan + Photo) */}
+        {/* UPPER TORN SHEET: Main Hero Cover (Ihsan Ramadhan + Photo) — GPU transform only, zero per-frame drop-shadow! */}
         <div
+          ref={upperSheetRef}
           className={`absolute inset-x-0 top-0 z-20 flex flex-col justify-between will-change-transform ${
             upperCleared ? 'pointer-events-none' : ''
           }`}
           style={{
             height: '84%',
-            transform: `translate3d(0, ${upperTranslateY}%, 0) rotate(${upperRotateDeg}deg)`,
             transformOrigin: '12% 100%',
-            filter:
-              progress > 0.01
-                ? `drop-shadow(0 ${8 + ripProgress * 16}px ${16 + ripProgress * 14}px rgba(23, 23, 23, ${0.16 + ripProgress * 0.14}))`
-                : 'none',
+            backfaceVisibility: 'hidden',
           }}
         >
           {/* Ruled notebook upper sheet surface */}
@@ -1130,7 +1343,7 @@ export function Hero({
             {heroBody}
           </div>
 
-          {/* Jagged hand-torn bottom edge of upper Hero sheet */}
+          {/* Jagged hand-torn bottom edge of upper Hero sheet (lightweight SVG shadow stroke instead of costly CSS filter) */}
           <div className="relative -mb-[22px] h-[44px] w-full shrink-0">
             <svg
               viewBox="0 0 1200 44"
@@ -1138,51 +1351,60 @@ export function Hero({
               aria-hidden="true"
               className="block h-full w-full"
             >
+              <path
+                ref={upperShadowPathRef}
+                d={TEAR_LINE_PATH}
+                transform="translate(0, 4)"
+                fill="none"
+                stroke="#171717"
+                strokeOpacity="0"
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
               <path d={UPPER_TEAR_FILL} fill="#FAF9F5" />
               <path
+                ref={upperEdgePathRef}
                 d={TEAR_LINE_PATH}
                 fill="none"
                 stroke="#DFDACB"
-                strokeWidth={progress > 0.01 ? '3.5' : '0'}
+                strokeWidth="0"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
               <path
+                ref={upperDashPathRef}
                 d={TEAR_LINE_PATH}
                 fill="none"
                 stroke="#171717"
-                strokeOpacity={clamp(0.28 - ripProgress * 0.25, 0, 0.28)}
+                strokeOpacity="0.28"
                 strokeWidth="1.25"
                 strokeDasharray="6 6"
               />
             </svg>
 
             {/* Gliding Scissors marker ripping left-to-right across the perforation */}
-            {showScissors && (
-              <div
-                aria-hidden="true"
-                style={{ left: `${scissorsPercent}%` }}
-                className="pointer-events-none absolute top-1/2 z-30 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-[#171717] bg-[#F5C842] p-1.5 text-[#171717] shadow-md"
-              >
-                <Scissors className="h-3.5 w-3.5" />
-              </div>
-            )}
+            <div
+              ref={scissorsRef}
+              aria-hidden="true"
+              style={{ left: '2%', opacity: 0 }}
+              className="pointer-events-none absolute top-1/2 z-30 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-[#171717] bg-[#F5C842] p-1.5 text-[#171717] shadow-md will-change-[left,opacity]"
+            >
+              <Scissors className="h-3.5 w-3.5" />
+            </div>
           </div>
         </div>
 
         {/* LOWER TORN SCRAP STRIP: Interlocks seamlessly at p=0, splits & drops as you scroll */}
         <div
+          ref={lowerSheetRef}
           className={`absolute inset-x-0 bottom-0 z-10 flex flex-col will-change-transform ${
             upperCleared ? 'pointer-events-none' : ''
           }`}
           style={{
             height: '16%',
-            transform: `translate3d(0, ${lowerTranslateY}%, 0) rotate(${lowerRotateDeg}deg)`,
             transformOrigin: '88% 0%',
-            filter:
-              progress > 0.01
-                ? 'drop-shadow(0 -6px 14px rgba(23, 23, 23, 0.14))'
-                : 'none',
+            backfaceVisibility: 'hidden',
           }}
         >
           {/* Matching complementary jagged top edge of lower scrap */}
@@ -1195,10 +1417,11 @@ export function Hero({
             >
               <path d={LOWER_TEAR_FILL} fill="#FAF9F5" />
               <path
+                ref={lowerEdgePathRef}
                 d={TEAR_LINE_PATH}
                 fill="none"
                 stroke="#D8D2C2"
-                strokeWidth={progress > 0.01 ? '3' : '0'}
+                strokeWidth="0"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -1215,19 +1438,13 @@ export function Hero({
             }}
           >
             <button
+              ref={promptBtnRef}
               type="button"
               onClick={handleTearToArchive}
-              className="group inline-flex cursor-pointer items-center gap-2 rounded-sm border border-dashed border-[#171717]/30 bg-white/85 px-3.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#262626] transition-all hover:border-[#171717] hover:bg-[#F5C842] hover:text-[#171717]"
-              style={{ opacity: clamp(1 - peelProgress * 2.2, 0, 1) }}
+              className="group inline-flex cursor-pointer items-center gap-2 rounded-sm border border-dashed border-[#171717]/30 bg-white/90 px-3.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#262626] transition-colors hover:border-[#171717] hover:bg-[#F5C842] hover:text-[#171717]"
             >
               <Scissors className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-              <span>
-                {progress < 0.04
-                  ? 'Scroll down to tear open'
-                  : progress < 0.5
-                    ? `Tearing... ${Math.round(ripProgress * 100)}%`
-                    : 'Opening portfolio'}
-              </span>
+              <span ref={promptTextRef}>Scroll down to tear open</span>
               <ArrowDown className="h-3.5 w-3.5 animate-bounce" />
             </button>
           </div>

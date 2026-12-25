@@ -1,0 +1,296 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Big Shoulders Display", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-hand: "Caveat", cursive;
+
+  --color-paper: #faf9f5;
+  --color-ink: #171717;
+  --color-ink-muted: #525252;
+  --color-amber-tag: #f5c842;
+  --color-cobalt-tag: #3568e8;
+  --color-emerald-tag: #2da86a;
+  --color-rose-tag: #e84c88;
+  --color-sticky-yellow: #f6e2a5;
+  --color-pastel-blue: #b8d0f8;
+  --color-pastel-mint: #bce4ca;
+  --color-pastel-pink: #f6c0d0;
+  --color-pastel-amber: #f9dfa0;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 4.5rem;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background-color: var(--color-paper);
+    background-image: linear-gradient(
+      to bottom,
+      rgba(23, 23, 23, 0.055) 1px,
+      transparent 1px
+    );
+    background-size: 100% 30px;
+    background-attachment: local;
+  }
+}
+
+/* Signature Figma/design-tool bounding box around key display titles */
+.selection-frame {
+  position: relative;
+  display: inline-block;
+  border: 1.5px solid #3b82f6;
+  padding: 0.15em 0.35em 0.1em;
+  background-color: rgba(250, 249, 245, 0.72);
+}
+
+.selection-handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: #ffffff;
+  border: 1.5px solid #3b82f6;
+}
+
+/* Angled manila folder tab matching reference project cards */
+.folder-tab {
+  clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 100%, 0 100%);
+}
+
+/* Subtle masking / washi tape corners */
+.washi-tape {
+  position: relative;
+  box-shadow: 0 1px 2px rgba(23, 23, 23, 0.08);
+}
+
+/* Smooth CSS-grid accordion transition */
+.accordion-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms ease;
+}
+
+.accordion-panel[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.accordion-inner {
+  overflow: hidden;
+}
+
+/* Tactile sticker hover & gentle scroll reveal */
+.sticker-card {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sticker-card:hover {
+  transform: translateY(-2px) rotate(0deg);
+}
+
+.reveal-section {
+  opacity: 0;
+  transform: translateY(16px);
+  transition:
+    opacity 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-section[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes backdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pageSheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.intro-curtain {
+  transition:
+    transform 500ms cubic-bezier(0.76, 0, 0.24, 1),
+    opacity 360ms ease;
+}
+
+.intro-curtain-exit {
+  transform: translateY(-100%);
+  opacity: 0.96;
+}
+
+.lightbox-backdrop {
+  animation: backdropIn 200ms ease-out both;
+}
+
+.lightbox-dialog {
+  animation: popIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-sheet-enter {
+  animation: pageSheetIn 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes blinkCursor {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+@keyframes bubblePopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) translateY(8px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.04) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes bubblePopOut {
+  0% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.82) translateY(-6px);
+  }
+}
+
+@keyframes dossierCardPop {
+  0% {
+    opacity: 0;
+    transform: translateY(22px) scale(0.88);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.dossier-card-pop {
+  animation: dossierCardPop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pop-block {
+  opacity: 0;
+  transform: translateY(22px) scale(0.94);
+  transition:
+    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 480ms cubic-bezier(0.22, 1.16, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.pop-block[data-popped="true"] {
+  opacity: 1;
+  transform: none;
+  will-change: auto;
+}
+
+.photo-bubble-in {
+  animation: bubblePopIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.photo-bubble-out {
+  animation: bubblePopOut 260ms ease-in both;
+}
+
+.typing-cursor {
+  animation: blinkCursor 850ms steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-cursor {
+    animation: none;
+    display: none;
+  }
+
+  .pop-block,
+  .dossier-card-pop,
+  .photo-bubble-in,
+  .photo-bubble-out {
+    animation: none;
+    transition: none;
+    opacity: 1;
+    transform: none;
+  }
+  .intro-curtain,
+  .lightbox-backdrop,
+  .lightbox-dialog,
+  .page-sheet-enter {
+    animation: none;
+    transition: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+
+  .accordion-panel,
+  .sticker-card,
+  .reveal-section {
+    transition: none;
+  }
+
+  .reveal-section {
+    opacity: 1;
+    transform: none;
+  }
+}
